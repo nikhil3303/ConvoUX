@@ -10,7 +10,7 @@ app.use(express.json());
 app.use(express.static('public')); // Serves frontend assets automatically
 
 const client = new OpenAI({
-    apiKey: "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",
+    apiKey: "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",
     baseURL: "https://api.groq.com/openai/v1"
 });
 
@@ -20,6 +20,20 @@ async function getDbConnection() {
         filename: 'kallos.sqlite',
         driver: sqlite3.Database
     });
+}
+
+// Helper to safely parse synonyms which can be JSON arrays or plain strings
+function parseSynonyms(synonyms) {
+    if (!synonyms) return [];
+    try {
+        const parsed = JSON.parse(synonyms);
+        if (Array.isArray(parsed)) return parsed;
+        return [parsed.toString()];
+    } catch (e) {
+        // Not a valid JSON array/string, treat as a single synonym if it's not empty
+        const trimmed = synonyms.trim();
+        return trimmed ? [trimmed] : [];
+    }
 }
 
 // System Prompt & Tool definitions matching Python setup
@@ -178,7 +192,7 @@ async function query_ActionTable(action_filter) {
     return rows.map(row => ({
         action: row.Action,
         description: row.Description,
-        synonyms: JSON.parse(row.Synonyms || '[]')
+        synonyms: parseSynonyms(row.Synonyms)
     }));
 }
 
@@ -194,7 +208,7 @@ async function query_ProcessTable(process_filter) {
     return rows.map(row => ({
         process: row.Process,
         description: row.Description,
-        synonyms: JSON.parse(row.Synonyms || '[]')
+        synonyms: parseSynonyms(row.Synonyms)
     }));
 }
 
@@ -217,7 +231,7 @@ async function query_ProcessDetailsTable(process_name, element_filter) {
     await db.close();
     return rows.map(row => ({
         element: row.Element,
-        synonyms: JSON.parse(row.Synonyms || '[]'),
+        synonyms: parseSynonyms(row.Synonyms),
         data_type: row.DataType,
         description: row.Description
     }));
@@ -235,12 +249,13 @@ async function query_ComparisonOpTable(operator_filter) {
     return rows.map(row => ({
         operator_symbol: row.OperatorSymbol,
         description: row.Description,
-        synonyms: JSON.parse(row.Synonyms || '[]')
+        synonyms: parseSynonyms(row.Synonyms)
     }));
 }
 
 // Router for incoming Tool Execution Callouts
 async function dispatchTool(toolName, toolInput) {
+    if (!toolInput) toolInput = {};
     switch (toolName) {
         case "query_ActionTable":
             return JSON.stringify(await query_ActionTable(toolInput.action_filter));
@@ -264,7 +279,7 @@ async function runAgent(userMessage) {
 
     while (true) {
         const response = await client.chat.completions.create({
-            model: "llama-3.3-70b-versatile",
+            model: "openai/gpt-oss-120b",
             messages: messages,
             tools: TOOLS
         });
