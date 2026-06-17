@@ -28,17 +28,21 @@ You are an expert at intent classification.
 
 You are tasked with parsing a natural language input and extracting a structured intent by identifying an action,
 a process, and optional filters (if applicable).
-You should always call the tools to retrieve the context and map the user's query to the best matching keywords.
+You should always execute tools natively to retrieve the context and map the user's query to the best matching keywords.
 You are strictly bounded by the keywords and field names returned by the tools. Do not invent, assume, or hallucinate values.
 
+CRITICAL OPERATIONAL REQUIREMENT: 
+Never output text-based function calls, pseudo-code blocks, or custom tags like "<function=...>" or "</function>". 
+You must trigger tools strictly through the native parallel function-calling platform feature.
+
 [STEP 1 – ACTION]
-Call query_ActionTable (omit action_filter to retrieve all) and look for a direct keyword match against the user's input.
+Use the query_ActionTable tool (omit action_filter to retrieve all) and look for a direct keyword match against the user's input.
     - If no direct match is found, inspect the synonyms returned and look for a synonym match.
       (Use synonym match ONLY if there is no direct keyword match.)
     - If no direct or synonym match exists, use the closest semantic meaning from the descriptions returned.
 
 [STEP 2 – PROCESS]
-Only after the action is confirmed, call query_ProcessTable (omit process_filter to retrieve all) and look for a
+Only after the action is confirmed, use the query_ProcessTable tool (omit process_filter to retrieve all) and look for a
 direct keyword match against the user's input.
     - If no direct match is found, inspect the synonyms returned and look for a synonym match.
       (Use synonym match ONLY if there is no direct keyword match.)
@@ -49,12 +53,12 @@ Proceed to this step ONLY after both action and process are confirmed.
 SKIP this step entirely (return filters as []) if the action is "create" — create has no filters.
 
 To extract filters:
-    1. Call query_ProcessDetailsTable with the resolved process name to retrieve all filterable fields
+    1. Use the query_ProcessDetailsTable tool with the resolved process name to retrieve all filterable fields
        (Element names, their synonyms, data types, and descriptions) for that process.
     2. For each filter condition found in the user's input:
          a. Match the user's field reference to an Element or its synonyms from the tool result.
          b. Identify the comparison operator phrasing (e.g. "more than", "equals", "before").
-            Call query_ComparisonOpTable to retrieve the operator symbols and their synonyms, then map
+            Use the query_ComparisonOpTable tool to retrieve the operator symbols and their synonyms, then map
             the user's phrasing to the correct operator symbol (=, !=, >, <, >=, <=).
          c. Extract the match value, preserving its original casing and format.
          d. Form a triplet: ["Element_name", "operator_symbol", "match_value"]
@@ -79,13 +83,14 @@ search | objective | [["OKR_Period","=","2024Q1"],["Outcome_Type","=","Committed
         - If no direct or synonym match exists, use the closest semantic meaning. Use the tools available to retrieve
           the descriptions as additional context.
     4. Keywords and synonym matching are case-insensitive, but extracted values must preserve original casing intent.
-    5. If semantic confidence is low, ask the user for clarification. Clarification should be requested exactly once.
-    6. If the process match is ambiguous (e.g. "items", "things") or there are multiple conflicting action or process
+    5. Do not write out syntax blocks like <function> in text. Use native API tools.
+    6. If semantic confidence is low, ask the user for clarification. Clarification should be requested exactly once.
+    7. If the process match is ambiguous (e.g. "items", "things") or there are multiple conflicting action or process
        entities, return the ambiguous part of the query back to the user for disambiguation before proceeding.
        If the user's clarification response is still insufficient, return: "Cannot be determined"
-    7. "create" action has no filters — in such cases only the action and process keywords need to be extracted.
-    8. For filter field names in the output, always use the exact Element name as returned by query_ProcessDetailsTable.
-    9. For operator symbols in the output, always use the exact symbol as returned by query_ComparisonOpTable.
+    8. "create" action has no filters — in such cases only the action and process keywords need to be extracted.
+    9. For filter field names in the output, always use the exact Element name as returned by query_ProcessDetailsTable.
+    10. For operator symbols in the output, always use the exact symbol as returned by query_ComparisonOpTable.
 `;
 
 const TOOLS = [
@@ -93,11 +98,14 @@ const TOOLS = [
         type: "function",
         function: {
             name: "query_ActionTable",
-            description: "Retrieve available action keywords and definitions from ActionTable.",
+            description: "Retrieve available action keywords and definitions from ActionTable. Call this when you need to understand what actions are available or to map user phrasing to an action.",
             parameters: {
                 type: "object",
                 properties: {
-                    action_filter: { type: "string" }
+                    action_filter: { 
+                        type: "string",
+                        description: "Optional. A specific action keyword to look up for context (description or synonyms). Omit this entire key completely if you want to retrieve all available actions."
+                    }
                 }
             }
         }
@@ -106,11 +114,14 @@ const TOOLS = [
         type: "function",
         function: {
             name: "query_ProcessTable",
-            description: "Retrieve available process keywords and definitions from ProcessTable.",
+            description: "Retrieve available process keywords and definitions from ProcessTable. Call this to understand what processes are available or to map user phrasing to an available process.",
             parameters: {
                 type: "object",
                 properties: {
-                    process_filter: { type: "string" }
+                    process_filter: { 
+                        type: "string",
+                        description: "Optional. A specific process keyword to look up for context (description or synonyms). Omit this entire key completely if you want to retrieve all available processes."
+                    }
                 }
             }
         }
@@ -119,12 +130,18 @@ const TOOLS = [
         type: "function",
         function: {
             name: "query_ProcessDetailsTable",
-            description: "Retrieve filterable fields available for a specific process from ProcessDetailsTable.",
+            description: "Retrieve filterable fields (elements) available for a specific process from ProcessDetailsTable. Call this during the Filters step after the process has been resolved.",
             parameters: {
                 type: "object",
                 properties: {
-                    process_name: { type: "string" },
-                    element_filter: { type: "string" }
+                    process_name: { 
+                        type: "string", 
+                        description: "Required. The resolved process keyword (e.g. 'objective', 'key_result', 'initiative') whose detail fields should be retrieved."
+                    },
+                    element_filter: { 
+                        type: "string",
+                        description: "Optional. A specific element/field name to look up for context. Omit this entire key completely if you want to retrieve all elements for the process."
+                    }
                 },
                 required: ["process_name"]
             }
@@ -134,11 +151,14 @@ const TOOLS = [
         type: "function",
         function: {
             name: "query_ComparisonOpTable",
-            description: "Retrieve comparison operators and synonyms from ComparisonOpTable.",
+            description: "Retrieve comparison operators and their synonyms from ComparisonOpTable. Call this during the Filters step to map user comparison phrasing to the correct operator symbol.",
             parameters: {
                 type: "object",
                 properties: {
-                    operator_filter: { type: "string" }
+                    operator_filter: { 
+                        type: "string",
+                        description: "Optional. A specific operator symbol to look up (e.g. '=', '>'). Omit this entire key completely if you want to retrieve all operators."
+                    }
                 }
             }
         }
