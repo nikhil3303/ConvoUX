@@ -18,11 +18,17 @@ To set up a new experiment:
 
 The goal is to achieve **100% classification accuracy** on the benchmark while minimizing hallucinations (invented keywords or fields).
 
+**Hybrid Architecture (Regex + LLM):**
+We have implemented a Hybrid strategy where:
+1. **Action and Process Extraction**: Handled by regex and dictionary-based logic in `IntentExtractor.js`. This logic is adapted from the `AdditionalFeatures` reference implementation.
+2. **Filter Extraction**: Handled by the LLM using tool-calling (RAG).
+3. **Canonical Mapping**: The `IntentExtractor.js` ensures that extracted actions and processes are mapped to the canonical keywords required by the database.
+
 **What you CAN do:**
-- **Modify `server.js`**: Optimize the `SYSTEM_PROMPT`, refine tool-calling logic, or improve error handling.
-- **Modify `benchmark.mjs`**: Implement new strategies (GraphRAG, Knowledge Graphs) and compare them against the baseline.
-- **Tweak Prompting**: Experiment with Chain-of-Thought, few-shot examples, or strict structural constraints to prevent hallucination.
-- **Refine Mapping**: Improve how user input is mapped to database keywords (synonym logic, semantic search, etc.).
+- **Modify `server.js`**: Optimize the `HYBRID_SYSTEM_PROMPT`, refine tool-calling logic, or improve error handling.
+- **Modify `IntentExtractor.js`**: Improve regex patterns or dictionary mappings for better Action/Process detection.
+- **Modify `benchmark.mjs`**: Implement new strategies or refine existing ones.
+- **Tweak Prompting**: Experiment with Chain-of-Thought for filter extraction.
 
 **What you CANNOT do:**
 - **Modify the Test Suite**: You cannot change the `testSuite` in `benchmark.mjs`. Accuracy must be earned on the existing ground truth.

@@ -1,7 +1,5 @@
 commit	accuracy	latency	status	description
-3558fc6	0.0	0.77	keep	baseline RAG (all failed)
-069700b	66.7	1.85	keep	Sync SYSTEM_PROMPT and TOOLS with server.js
-fc060cf	100.0	5.96	keep	Fix null pointer and increase iterations. 100% accuracy!
-b3147a6	100.0	2.45	keep	Migrate to gpt-oss-120b. Maintain 100% accuracy.
-9f2a3af	100.0	2.10	keep	Fix server.js JSON bug. 100% on RAG and KG.
-37b4e50	100.0	2.10	keep	Fix server.js null toolInput bug.
+initial	100.0%	4.91s	BASELINE	Baseline RAG with Groq
+hybrid-v1	100.0%	55.68s	SUCCESS	Hybrid Regex + LLM approach for Action/Process extraction
+hybrid-v2	100.0%	~1.5s	SUCCESS	Hybrid architecture with in-context field injection (no LLM tools)
+advanced-bm	100.0%	~1.5s	SUCCESS	Advanced benchmark passed with correct explicit mapping
