@@ -14,6 +14,17 @@ app.use(express.static('public')); // Serves frontend assets automatically
 
 process.loadEnvFile();
 
+// Validate required environment variables
+if (!process.env.apiKey || !process.env.baseURL) {
+    console.error('❌ CRITICAL: Missing required environment variables!');
+    console.error('   Required: apiKey, baseURL');
+    console.error('   Found:', {
+        apiKey: process.env.apiKey ? '✓ set' : '✗ missing',
+        baseURL: process.env.baseURL ? '✓ set' : '✗ missing'
+    });
+    throw new Error('Missing required API credentials in .env file');
+}
+
 const client = new OpenAI({
     apiKey: process.env.apiKey,
     baseURL: process.env.baseURL
@@ -187,7 +198,17 @@ app.post('/api/input', async (req, res) => {
         }
         
         const startTime = Date.now();
-        const output = await runAgent(message);
+        let output;
+        try {
+            output = await runAgent(message);
+        } catch (agentError) {
+            console.error('[Agent Error]', agentError.message);
+            // Return a safe error response
+            return res.status(500).json({ 
+                error: agentError.message || 'Error processing request',
+                details: agentError.response?.data || agentError.message 
+            });
+        }
         const latency = Date.now() - startTime;
         
         console.log(`[Latency] ${latency}ms for query: "${message}"`);
@@ -204,5 +225,15 @@ app.post('/api/input', async (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-    console.log(`Server listening at http://localhost:${PORT}`);
-});
+    console.log(`\n✅ Server listening at http://localhost:${PORT}`);
+    console.log(`\n📋 Configuration:`);
+    console.log(`   - LLM Model: ${llmModel}`);
+    console.log(`   - Prompt File: ${promptPath}`);
+    console.log(`   - Database: ${databasePath}`);
+    console.log(`   - API Key: ${process.env.apiKey ? '✓ configured' : '✗ missing'}`);
+    console.log(`   - Base URL: ${process.env.baseURL || 'default'}`);
+    console.log(`\n🧪 Test the API with:`);
+    console.log(`   curl -X POST http://localhost:${PORT}/api/input \\`);
+    console.log(`     -H "Content-Type: application/json" \\`);
+    console.log(`     -d '{"message": "Search for objectives"}'`);
+    console.log(`\n`);
