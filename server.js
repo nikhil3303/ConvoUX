@@ -19,12 +19,24 @@ const client = new OpenAI({
     baseURL: process.env.baseURL
 });
 
-const SYSTEM_PROMPT = fs.readFileSync(process.promptPath, 'utf8'); // Prompt for the LLM
+// Set default paths for prompt and database
+const promptPath = process.env.promptPath || './prompt.txt';
+const databasePath = process.env.databasePath || './kallos.sqlite';
+const llmModel = process.env.llmModel || 'llama-3.3-70b-versatile';
+
+let SYSTEM_PROMPT;
+try {
+    SYSTEM_PROMPT = fs.readFileSync(promptPath, 'utf8');
+} catch (err) {
+    console.error(`Error reading prompt file from ${promptPath}:`, err.message);
+    SYSTEM_PROMPT = 'You are an expert at intent classification. Parse natural language input and extract structured intent.';
+}
+
 const SYSTEM_TOOLS = TOOLS; // Tool definitions for agentic workflow
 
 
 async function dispatchTool(toolName, toolInput) {
-    const db = new databaseHelper(process.env.databasePath);
+    const db = new databaseHelper(databasePath);
 
     try {
         if (!toolInput) toolInput = {};
@@ -111,7 +123,7 @@ Use the tools to validate field names exist in ProcessDetailsTable for this proc
 
     while (true) {
         const response = await client.chat.completions.create({
-            model: process.env.llmModel,
+            model: llmModel,
             messages: messages,
             tools: TOOLS
         });
