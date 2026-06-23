@@ -237,3 +237,4 @@ app.listen(PORT, () => {
     console.log(`     -H "Content-Type: application/json" \\`);
     console.log(`     -d '{"message": "Search for objectives"}'`);
     console.log(`\n`);
+});
