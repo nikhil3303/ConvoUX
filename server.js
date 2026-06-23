@@ -63,14 +63,14 @@ async function dispatchTool(toolName, toolInput) {
                     SELECT pd.* FROM ProcessDetailsTable pd
                     JOIN ProcessTable pt ON pd.ProcessID = pt.ProcessID
                     WHERE LOWER(pt.Process) = LOWER(?) OR pt.ProcessID = ?
-                `, [lookupProcess, toolInput.process_id]));
+                `, [lookupProcess, toolInput.process_id || null]));
             case "query_ComparisonOpTable":
                 return JSON.stringify(await db.all("SELECT * FROM ComparisonOpTable"));
             default:
                 return "Unknown tool";
         }
     } finally {
-        db = null;
+        db.close();
     }
 }
 
@@ -191,6 +191,40 @@ Use the tools to validate field names exist in ProcessDetailsTable for this proc
 
 // Express Endpoint mapping
 app.post('/api/input', async (req, res) => {
+    try {
+        const { message } = req.body;
+        if (!message) {
+            return res.status(400).json({ error: "Missing required parameter 'message'." });
+        }
+        
+        const startTime = Date.now();
+        let output;
+        try {
+            output = await runAgent(message);
+        } catch (agentError) {
+            console.error('[Agent Error]', agentError.message);
+            // Return a safe error response
+            return res.status(500).json({ 
+                error: agentError.message || 'Error processing request',
+                details: agentError.response?.data || agentError.message 
+            });
+        }
+        const latency = Date.now() - startTime;
+        
+        console.log(`[Latency] ${latency}ms for query: "${message}"`);
+        
+        res.json({ 
+            output,
+            latency_ms: latency
+        });
+    } catch (error) {
+        console.error('[API Error]', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Alias for /api/classify (matches frontend expectation)
+app.post('/api/classify', async (req, res) => {
     try {
         const { message } = req.body;
         if (!message) {

@@ -324,6 +324,7 @@ tail -f nohup.out  # Check for errors
 - **Errors**: Console errors with context
 - **Test Results**: Saved to `test_results.json` and `e2e_test_results.json`
 - **Metrics**: Can be exported to monitoring system
+
 ---
 
 ## Troubleshooting
@@ -351,22 +352,29 @@ tail -f nohup.out  # Check for errors
 2. Verify API credentials
 3. Test with `curl` directly to API endpoint
 4. Check database file exists and is readable
+
 ---
 
-## Performance Optimization
+## Performance Optimization Tips
 
 1. **Token Reduction**: Fewer but more effective few-shot examples
 2. **Latency Reduction**: Cache schema queries (ProcessDetailsTable)
 3. **Accuracy Improvement**: Expand dictionary with domain-specific synonyms
 4. **Error Handling**: Proactive clarification reduces retry loops
+
 ---
 
-## Support
+## Support & Contributing
 
 For issues, improvements, or questions:
 1. Check test results: `npm test`
 2. Run trace logic: `node trace_logic.js`
 3. Review logs: Check console output in `server.js`
+4. Create issue with test case reproduction
 
 ---
+
+## License & Attribution
+
+Version: 1.1.0 (Production-Ready)  
 Last Updated: 2026-06-23

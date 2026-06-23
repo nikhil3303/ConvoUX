@@ -1,90 +1,110 @@
-import { open } from 'sqlite';
-import sqlite3 from 'sqlite3';
+import initSqlJs from 'sql.js';
+import fs from 'fs';
+
+let db = null;
+let SQL = null;
+
+async function initDatabase(filePath) {
+    if (!SQL) {
+        SQL = await initSqlJs();
+    }
+    
+    if (fs.existsSync(filePath)) {
+        const fileBuffer = fs.readFileSync(filePath);
+        db = new SQL.Database(fileBuffer);
+    } else {
+        db = new SQL.Database();
+    }
+    return db;
+}
 
 export default class databaseHelper {
-  constructor(filePath) {
-    this.filePath = filePath;
-  }
-
-    // Database Connection Helper
-    async getDbConnection() {
-        return open({
-            filename: this.filePath,
-            driver: sqlite3.Database
-        });
+    constructor(filePath) {
+        this.filePath = filePath;
+        this.db = null;
+        this.initialized = false;
     }
 
-    // Context database operational mappings
-    async query_ActionTable(action_filter) {
-        const db = await getDbConnection();
-        let rows;
-        if (action_filter) {
-            rows = await db.all("SELECT * FROM ActionTable WHERE LOWER(Action) = ?", [action_filter.toLowerCase()]);
-        } else {
-            rows = await db.all("SELECT * FROM ActionTable");
+    async ensureInitialized() {
+        if (!this.initialized) {
+            this.db = await initDatabase(this.filePath);
+            this.initialized = true;
         }
-        await db.close();
-        return rows.map(row => ({
-            action: row.Action,
-            description: row.Description,
-            synonyms: parseSynonyms(row.Synonyms)
-        }));
-}
+    }
 
-    async query_ProcessTable(process_filter) {
-        const db = await getDbConnection();
-        let rows;
-        if (process_filter) {
-            rows = await db.all("SELECT * FROM ProcessTable WHERE LOWER(Process) = ?", [process_filter.toLowerCase()]);
-        } else {
-            rows = await db.all("SELECT * FROM ProcessTable");
+    // Query all rows from the database
+    async all(sql, params = []) {
+        await this.ensureInitialized();
+        try {
+            const stmt = this.db.prepare(sql);
+            // Replace undefined with null for sql.js compatibility
+            const boundParams = params.map(p => p === undefined ? null : p);
+            stmt.bind(boundParams);
+            const results = [];
+            while (stmt.step()) {
+                results.push(stmt.getAsObject());
+            }
+            stmt.free();
+            return results;
+        } catch (err) {
+            console.error(`Database query error: ${err.message || err}`);
+            throw err;
         }
-        await db.close();
-        return rows.map(row => ({
-            process: row.Process,
-            description: row.Description,
-            synonyms: parseSynonyms(row.Synonyms)
-        }));
-}
+    }
 
-    async query_ProcessDetailsTable(process_name, element_filter) {
-        const db = await getDbConnection();
-        let rows;
-        if (element_filter) {
-            rows = await db.all(`
-                SELECT pd.* FROM ProcessDetailsTable pd
-                JOIN ProcessTable pt ON pd.ProcessID = pt.ProcessID
-                WHERE LOWER(pt.Process) = LOWER(?) AND LOWER(pd.Element) = LOWER(?)
-            `, [process_name, element_filter]);
-        } else {
-            rows = await db.all(`
-                SELECT pd.* FROM ProcessDetailsTable pd
-                JOIN ProcessTable pt ON pd.ProcessID = pt.ProcessID
-                WHERE LOWER(pt.Process) = LOWER(?)
-            `, [process_name]);
+    // Query a single row from the database
+    async get(sql, params = []) {
+        await this.ensureInitialized();
+        try {
+            const stmt = this.db.prepare(sql);
+            // Replace undefined with null for sql.js compatibility
+            const boundParams = params.map(p => p === undefined ? null : p);
+            stmt.bind(boundParams);
+            let result = null;
+            if (stmt.step()) {
+                result = stmt.getAsObject();
+            }
+            stmt.free();
+            return result;
+        } catch (err) {
+            console.error(`Database query error: ${err.message || err}`);
+            throw err;
         }
-        await db.close();
-        return rows.map(row => ({
-            element: row.Element,
-            synonyms: parseSynonyms(row.Synonyms),
-            data_type: row.DataType,
-            description: row.Description
-        }));
-}
+    }
 
-    async query_ComparisonOpTable(operator_filter) {
-        const db = await getDbConnection();
-        let rows;
-        if (operator_filter) {
-            rows = await db.all("SELECT * FROM ComparisonOpTable WHERE OperatorSymbol = ?", [operator_filter]);
-        } else {
-            rows = await db.all("SELECT * FROM ComparisonOpTable");
+    async run(sql, params = []) {
+        await this.ensureInitialized();
+        try {
+            const stmt = this.db.prepare(sql);
+            // Replace undefined with null for sql.js compatibility
+            const boundParams = params.map(p => p === undefined ? null : p);
+            stmt.bind(boundParams);
+            stmt.step();
+            stmt.free();
+            this.save();
+            return { changes: this.db.getRowsModified() };
+        } catch (err) {
+            console.error(`Database query error: ${err.message || err}`);
+            throw err;
         }
-        await db.close();
-        return rows.map(row => ({
-            operator_symbol: row.OperatorSymbol,
-            description: row.Description,
-            synonyms: parseSynonyms(row.Synonyms)
-        }));
-    }    
+    }
+
+    // Save database to file
+    save() {
+        if (this.db) {
+            const data = this.db.export();
+            const buffer = Buffer.from(data);
+            fs.writeFileSync(this.filePath, buffer);
+        }
+    }
+
+    // Close the database connection
+    close() {
+        if (this.db) {
+            this.save();
+            this.db.close();
+            this.db = null;
+            this.initialized = false;
+        }
+    }
 }
