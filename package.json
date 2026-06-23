@@ -9,9 +9,13 @@
     "openai": "^4.52.0",
     "prebuild-install": "^7.1.3",
     "sqlite": "^5.1.1",
-    "sqlite3": "^5.1.7"
+    "sqlite3": "^5.1.7",
+    "node-fetch": "^2.6.7"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test:unit": "node diagnostic_test.js",
+    "test:e2e": "node e2e_test.js",
+    "test": "node diagnostic_test.js && echo '\\n--- Waiting 2s before E2E test ---' && sleep 2 && node e2e_test.js"
   }
 }

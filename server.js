@@ -4,6 +4,7 @@ import cors from 'cors';
 import databaseHelper from './DatabaseFactory.js';
 import OpenAI from 'openai';
 import { extractActionText, extractProcessText } from './IntentExtractor.js';
+import { TOOLS } from './tools.js';
 
 const app = express();
 
@@ -11,144 +12,106 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static('public')); // Serves frontend assets automatically
 
+process.loadEnvFile();
+
 const client = new OpenAI({
-    apiKey: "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",
-    baseURL: "https://api.groq.com/openai/v1"
+    apiKey: process.env.apiKey,
+    baseURL: process.env.baseURL
 });
 
-// System Prompt
-const SYSTEM_PROMPT = fs.readFileSync('prompt.txt', 'utf8');
-
-const TOOLS = [
-    {
-        type: "function",
-        function: {
-            name: "query_ActionTable",
-            description: "Retrieve available action keywords and definitions from ActionTable. Call this when you need to understand what actions are available or to map user phrasing to an action.",
-            parameters: {
-                type: "object",
-                properties: {
-                    action_filter: { 
-                        type: "string",
-                        description: "Optional. A specific action keyword to look up for context (description or synonyms). Omit this entire key completely if you want to retrieve all available actions."
-                    }
-                }
-            }
-        }
-    },
-    {
-        type: "function",
-        function: {
-            name: "query_ProcessTable",
-            description: "Retrieve available process keywords and definitions from ProcessTable. Call this to understand what processes are available or to map user phrasing to an available process.",
-            parameters: {
-                type: "object",
-                properties: {
-                    process_filter: { 
-                        type: "string",
-                        description: "Optional. A specific process keyword to look up for context (description or synonyms). Omit this entire key completely if you want to retrieve all available processes."
-                    }
-                }
-            }
-        }
-    },
-    {
-        type: "function",
-        function: {
-            name: "query_ProcessDetailsTable",
-            description: "Retrieve filterable fields (elements) available for a specific process from ProcessDetailsTable. Call this during the Filters step after the process has been resolved.",
-            parameters: {
-                type: "object",
-                properties: {
-                    process_name: { 
-                        type: "string", 
-                        description: "Required. The resolved process keyword (e.g. 'objective', 'key_result', 'initiative') whose detail fields should be retrieved."
-                    },
-                    element_filter: { 
-                        type: "string",
-                        description: "Optional. A specific element/field name to look up for context. Omit this entire key completely if you want to retrieve all elements for the process."
-                    }
-                },
-                required: ["process_name"]
-            }
-        }
-    },
-    {
-        type: "function",
-        function: {
-            name: "query_ComparisonOpTable",
-            description: "Retrieve comparison operators and their synonyms from ComparisonOpTable. Call this during the Filters step to map user comparison phrasing to the correct operator symbol.",
-            parameters: {
-                type: "object",
-                properties: {
-                    operator_filter: { 
-                        type: "string",
-                        description: "Optional. A specific operator symbol to look up (e.g. '=', '>'). Omit this entire key completely if you want to retrieve all operators."
-                    }
-                }
-            }
-        }
-    }
-];
+const SYSTEM_PROMPT = fs.readFileSync(process.promptPath, 'utf8'); // Prompt for the LLM
+const SYSTEM_TOOLS = TOOLS; // Tool definitions for agentic workflow
 
 
-
-
-// Router for incoming Tool Execution Callouts
 async function dispatchTool(toolName, toolInput) {
-    if (!toolInput) toolInput = {};
-    const appDb = new databaseHelper("kallos.sqlite");
+    const db = new databaseHelper(process.env.databasePath);
 
-    switch (toolName) {
-        case "query_ActionTable":
-            return JSON.stringify(await appDb.query_ActionTable(toolInput.action_filter));
-        case "query_ProcessTable":
-            return JSON.stringify(await appDb.query_ProcessTable(toolInput.process_filter));
-        case "query_ProcessDetailsTable":
-            return JSON.stringify(await appDb.query_ProcessDetailsTable(toolInput.process_name, toolInput.element_filter));
-        case "query_ComparisonOpTable":
-            return JSON.stringify(await appDb.query_ComparisonOpTable(toolInput.operator_filter));
-        default:
-            throw new Error(`Unknown tool: ${toolName}`);
+    try {
+        if (!toolInput) toolInput = {};
+        let lookupProcess = toolInput.process_name ? toolInput.process_name.replace(/ /g, '_') : null;
+        if (lookupProcess === 'checkin') lookupProcess = 'checkin';
+        switch (toolName) {
+            case "query_ActionTable":
+                return JSON.stringify(await db.all("SELECT * FROM ActionTable"));
+            case "query_ProcessTable":
+                return JSON.stringify(await db.all("SELECT * FROM ProcessTable"));
+            case "query_ProcessDetailsTable":
+                return JSON.stringify(await db.all(`
+                    SELECT pd.* FROM ProcessDetailsTable pd
+                    JOIN ProcessTable pt ON pd.ProcessID = pt.ProcessID
+                    WHERE LOWER(pt.Process) = LOWER(?) OR pt.ProcessID = ?
+                `, [lookupProcess, toolInput.process_id]));
+            case "query_ComparisonOpTable":
+                return JSON.stringify(await db.all("SELECT * FROM ComparisonOpTable"));
+            default:
+                return "Unknown tool";
+        }
+    } finally {
+        db = null;
     }
-
-    const appDb = null;
 }
+
 
 // Main Agent Orchestration loop
 async function runAgent(userMessage) {
-    const action = extractActionText(userMessage) || "search";
-    const processName = extractProcessText(userMessage) || "objective";
+    const action = extractActionText(userMessage);
+    const processName = extractProcessText(userMessage);
 
-    const hybridSystemPrompt = `
+    // GUARDRAIL: If action is empty
+    if (!action) {
+        return "Cannot be answered: The query does not contain a clear action (create, search, modify, delete).";
+    }
+    
+    // GUARDRAIL: If process is empty
+    if (!processName) {
+        return "Clarification needed: Which entity do you want to work with? (objective, key result, initiative, outcome, or review meeting)";
+    }
+
+    const dynamicSystemPrompt = `
 You are an expert at intent classification.
 The Action and Process have already been extracted for you.
-Your task is to extract the Filters ONLY.
+Your task is to extract the Filters ONLY from the user's query.
 
 [ACTION]: ${action}
 [PROCESS]: ${processName}
 
 OUTPUT FORMAT: ${action} | ${processName} | [["Field","Op","Value"],...]
-(Must have spaces around the | pipes).
+(Must have spaces around the | pipes)
 
-RULES:
-1. If the action is "create", return [].
-2. Output ONLY the plain string. No prose, no markdown.
-3. Use 2024Q1 for Q1 2024.
-4. If the process is "outcome", use the field "Outcome_Type" for the status filter.
-5. NO SPACES inside the filter array triplets (e.g., ["Field","=","Value"]).
-6. ALWAYS put spaces around the vertical pipes.
-7. Use tools to map user field references to the correct Element names.
-`;
+CRITICAL RULES:
+1. If the action is "create", ALWAYS return empty filters: []
+2. Output ONLY the result string. No prose, no markdown, no explanation.
+3. NO SPACES inside filter triplets. Example: ["Owner","=","alice"] NOT ["Owner", "=", "alice"]
+4. ALWAYS put spaces around vertical pipes. Example: action | process | []
+5. Map field names using the tools - get ProcessDetailsTable for exact Element names.
+6. Map operators using the tools - get ComparisonOpTable for exact symbols.
+7. Date format: Use YYYY-MM-DD for dates, YYYYQ# for quarters (e.g., 2024Q1).
+
+FEW-SHOT EXAMPLES:
+- INPUT: "Find objectives where priority = high" | ACTION: search | PROCESS: objective
+  OUTPUT: search | objective | [["Priority","=","high"]]
+
+- INPUT: "Create a new initiative" | ACTION: create | PROCESS: initiative  
+  OUTPUT: create | initiative | []
+
+- INPUT: "Show key results where completion > 50 and owner = team" | ACTION: search | PROCESS: key_result
+  OUTPUT: search | key_result | [["Completion",">","50"],["Owner","=","team"]]
+
+- INPUT: "Delete meeting where status != pending" | ACTION: delete | PROCESS: review_meeting
+  OUTPUT: delete | review_meeting | [["Status","!=","pending"]]
+
+NEVER HALLUCINATE: If you cannot confidently map a field or operator, return empty filters [].
+Use the tools to validate field names exist in ProcessDetailsTable for this process.
+    `;
 
     let messages = [
-        { role: "system", content: hybridSystemPrompt },
+        { role: "system", content: dynamicSystemPrompt },
         { role: "user", content: userMessage }
     ];
 
     while (true) {
         const response = await client.chat.completions.create({
-            model: "openai/gpt-oss-120b",
+            model: process.env.llmModel,
             messages: messages,
             tools: TOOLS
         });
@@ -156,7 +119,32 @@ RULES:
         const msg = response.choices[0].message;
 
         if (!msg.tool_calls || msg.tool_calls.length === 0) {
-            return msg.content;
+            // Parse and validate the output
+            const output = msg.content?.trim() || '';
+            console.log(`[LLM Output] ${output}`);
+            
+            // Expected format: action | process | [["Field","Op","Value"],...]
+            const parts = output.split(' | ');
+            if (parts.length === 3) {
+                const [outAction, outProcess, filterStr] = parts;
+                
+                // Validate format
+                if (outAction.trim() === action && outProcess.trim() === processName) {
+                    try {
+                        const filters = JSON.parse(filterStr.trim());
+                        if (Array.isArray(filters)) {
+                            console.log(`[Validated] ${action} | ${processName} | ${JSON.stringify(filters)}`);
+                            return output;
+                        }
+                    } catch (e) {
+                        console.error(`[Parse Error] Failed to parse filters: ${e.message}`);
+                        return `${action} | ${processName} | []`;
+                    }
+                }
+            }
+            
+            // Fallback: return best-effort output
+            return output || `${action} | ${processName} | []`;
         }
 
         messages.push(msg);
@@ -185,10 +173,19 @@ app.post('/api/input', async (req, res) => {
         if (!message) {
             return res.status(400).json({ error: "Missing required parameter 'message'." });
         }
+        
+        const startTime = Date.now();
         const output = await runAgent(message);
-        res.json({ output });
+        const latency = Date.now() - startTime;
+        
+        console.log(`[Latency] ${latency}ms for query: "${message}"`);
+        
+        res.json({ 
+            output,
+            latency_ms: latency
+        });
     } catch (error) {
-        console.error(error);
+        console.error('[API Error]', error);
         res.status(500).json({ error: error.message });
     }
 });
